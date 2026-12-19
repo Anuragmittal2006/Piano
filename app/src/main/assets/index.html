@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<title>Piano Tiles</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:#0f1020;color:#fff;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+canvas{display:block;width:100%;height:100%}
+#ui{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:11px;padding:24px;text-align:center;background:radial-gradient(circle at 50% -10%,#4a1f8f 0,#1b1240 45%,#0f1020 80%)}
+h1{margin:0;font-size:36px;font-weight:900;letter-spacing:.5px;background:linear-gradient(90deg,#ff4d8d,#ffb02e,#3ddc97,#4cc9f0);-webkit-background-clip:text;background-clip:text;color:transparent}
+.keys{display:flex;gap:6px;margin-bottom:2px}
+.keys i{display:block;width:34px;height:54px;border-radius:9px;box-shadow:0 0 16px currentColor}
+#msg{margin:0;opacity:.85;max-width:330px;line-height:1.45;font-size:15px}
+#song{font-weight:700;color:#ffb02e;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:none}
+input[type=text]{width:100%;max-width:320px;padding:13px 16px;border-radius:14px;border:2px solid #4a3a8a;background:#1c1840;color:#fff;font-size:16px;outline:none;text-align:center}
+input[type=text]:focus{border-color:#4cc9f0}
+.btn{border:0;border-radius:16px;padding:14px 18px;font-size:17px;font-weight:800;color:#fff;width:100%;max-width:320px;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+.btn:active{transform:scale(.97)}
+.pink{background:linear-gradient(135deg,#ff4d8d,#ff7a59)}
+.blue{background:linear-gradient(135deg,#4cc9f0,#4361ee)}
+.green{background:linear-gradient(135deg,#3ddc97,#16a085)}
+.row{display:flex;gap:8px;width:100%;max-width:320px}
+.row button{flex:1;padding:10px;border-radius:12px;border:2px solid #4a3a8a;background:#1c1840;color:#fff;font-size:15px;font-weight:700}
+.row button.on{border-color:#ffb02e;color:#ffb02e}
+#bar{width:100%;max-width:320px;height:10px;background:#2a2360;border-radius:5px;overflow:hidden;display:none}
+#bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#ff4d8d,#4cc9f0)}
+#hud{position:fixed;top:10px;left:0;right:0;text-align:center;pointer-events:none}
+#score{font-size:36px;font-weight:900;text-shadow:0 0 14px #000}
+#fb{font-size:19px;font-weight:800;height:26px;text-shadow:0 0 10px #000}
+.mini{position:fixed;top:12px;z-index:10;border:0;border-radius:12px;padding:8px 13px;font-size:15px;font-weight:700;color:#fff;background:rgba(40,30,90,.85)}
+#mute{left:12px}#quit{right:12px;display:none}
+input[type=file]{display:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><div id="score"></div><div id="fb"></div></div>
+<button class="mini" id="mute">🎹 Piano: ON</button>
+<button class="mini" id="quit">✕</button>
+<div id="ui">
+  <div class="keys"><i style="background:#ff4d8d;color:#ff4d8d"></i><i style="background:#ffb02e;color:#ffb02e;height:42px"></i><i style="background:#3ddc97;color:#3ddc97;height:62px"></i><i style="background:#4cc9f0;color:#4cc9f0;height:48px"></i></div>
+  <h1>Piano Tiles</h1>
+  <p id="msg">Gaane ka naam likho, piano cover dhoondho, aur uska mp3 import karo. Phir 🎹 OFF karke bajao, lagega tum hi baja rahe ho!</p>
+  <div id="song"></div>
+  <input type="text" id="q" placeholder="Gaane ka naam likho..." autocomplete="off">
+  <button class="btn pink" id="yt">🔎 Piano covers dhoondho</button>
+  <button class="btn blue" id="imp">📂 Gaana import karo</button>
+  <div class="row" id="diff"><button data-g="0.42">Easy</button><button data-g="0.28" class="on">Medium</button><button data-g="0.18">Hard</button></div>
+  <div id="bar"><i></i></div>
+  <button class="btn green" id="go" style="display:none">▶ Shuru karo</button>
+  <input type="file" id="file" accept="audio/*">
+</div>
+<script>
+const $=id=>document.getElementById(id),cv=$("c"),cx=cv.getContext("2d"),hasA=!!window.Android;
+const COL=["#ff4d8d","#ffb02e","#3ddc97","#4cc9f0"],T=1.5;
+let W,H,ac,buf,ana,tiles=[],state="menu",src,startAt=0,gap=.28,score=0,combo=0,maxc=0,perf=0,good=0,miss=0,fb="",fbT=0,flash=[0,0,0,0],parts=[],pianoOff=false,songName="";
+function resize(){const d=devicePixelRatio||1;W=innerWidth;H=innerHeight;cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0)}
+addEventListener("resize",resize);resize();
+const hitY=()=>H*.78,tH=()=>H/4.3,pps=()=>(hitY()+tH())/T;
+
+function makeFFT(n){const rev=new Uint32Array(n),c=new Float32Array(n/2),s=new Float32Array(n/2),bits=Math.log2(n);
+ for(let i=0;i<n;i++){let r=0;for(let b=0;b<bits;b++)if(i&(1<<b))r|=1<<(bits-1-b);rev[i]=r}
+ for(let i=0;i<n/2;i++){c[i]=Math.cos(2*Math.PI*i/n);s[i]=-Math.sin(2*Math.PI*i/n)}
+ return(re,im)=>{for(let i=0;i<n;i++){const j=rev[i];if(j>i){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
+  for(let z=2;z<=n;z<<=1){const h=z>>1,st=n/z;for(let i=0;i<n;i+=z)for(let j=0,k=0;j<h;j++,k+=st){const a=i+j,b=a+h,tr=re[b]*c[k]-im[b]*s[k],ti=re[b]*s[k]+im[b]*c[k];re[b]=re[a]-tr;im[b]=im[a]-ti;re[a]+=tr;im[a]+=ti}}}}
+async function analyse(b){
+ const N=2048,HOP=1024,sr=b.sampleRate,fft=makeFFT(N);
+ const ch=b.getChannelData(0),ch2=b.numberOfChannels>1?b.getChannelData(1):ch;
+ const frames=Math.floor((Math.min(b.length,sr*360)-N)/HOP),win=new Float32Array(N).map((_,i)=>.5-.5*Math.cos(2*Math.PI*i/(N-1)));
+ const re=new Float32Array(N),im=new Float32Array(N),prev=new Float32Array(N/2),flux=new Float32Array(frames),midi=new Float32Array(frames),mag=new Float32Array(N/2);
+ const kLo=Math.round(60*N/sr),kHi=Math.round(5000*N/sr),pLo=Math.round(130*N/sr),pHi=Math.round(1000*N/sr);
+ for(let f=0;f<frames;f++){
+  const o=f*HOP;for(let i=0;i<N;i++){re[i]=(ch[o+i]+ch2[o+i])*.5*win[i];im[i]=0}
+  fft(re,im);let fl=0;
+  for(let k=1;k<N/2;k++){mag[k]=Math.log(1+Math.hypot(re[k],im[k])*20);if(k>=kLo&&k<=kHi){const d=mag[k]-prev[k];if(d>0)fl+=d}prev[k]=mag[k]}
+  flux[f]=fl;
+  let best=0,bk=0;for(let k=pLo;k<=pHi;k++){const sc=mag[k]+mag[2*k]*.8+mag[3*k]*.6;if(sc>best){best=sc;bk=k}}
+  midi[f]=bk?69+12*Math.log2((bk*sr/N)/440):0;
+  if(f%150===0){$("bar").firstChild.style.width=(f/frames*100)+"%";await new Promise(r=>setTimeout(r))}
+ }
+ return{flux,midi,hop:HOP/sr,frames};
+}
+function pickTiles(a,minGap){
+ const{flux,midi,hop,frames}=a,mg=Math.round(minGap/hop),out=[];let gm=0;for(const v of flux)gm+=v;gm/=frames;
+ let lastF=-99,lane=1,pm=66;
+ for(let i=2;i<frames-3;i++){
+  let s=0,c=0;for(let j=Math.max(0,i-12);j<Math.min(frames,i+12);j++){s+=flux[j];c++}
+  const thr=s/c*1.35+gm*.25;
+  if(flux[i]>thr&&flux[i]>flux[i-1]&&flux[i]>=flux[i+1]&&i-lastF>=mg){
+   let m=midi[i+1]||midi[i+2]||pm;m=Math.round(m);while(m<60)m+=12;while(m>83)m-=12;
+   const d=Math.sign(m-pm);let l=d===0?(lane+1+Math.floor(Math.random()*3))%4:lane+d;
+   if(l<0)l=1;if(l>3)l=2;
+   out.push({t:i*hop,lane:l,f:440*Math.pow(2,(m-69)/12),done:false,miss:false,ht:0});lane=l;pm=m;lastF=i;
+  }}
+ return out;
+}
+function tone(f){if(pianoOff||!ac)return;try{const t=ac.currentTime,g=ac.createGain();g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.45,t+.01);g.gain.exponentialRampToValueAtTime(.0001,t+1);g.connect(ac.destination);
+ [["triangle",1,1],["sine",2,.35]].forEach(([ty,m,v])=>{const o=ac.createOscillator(),gg=ac.createGain();o.type=ty;o.frequency.value=f*m;gg.gain.value=v;o.connect(gg).connect(g);o.start(t);o.stop(t+1.05)})}catch(e){}}
+
+function showUI(m){state="menu";$("ui").style.display="flex";$("quit").style.display="none";$("score").textContent=$("fb").textContent="";if(m)$("msg").textContent=m}
+function ready(){const n=pickTiles(ana,gap).length;$("msg").textContent=n+" tiles bane. Taiyaar ho? Phone seedha pakdo aur shuru karo!";$("go").style.display="block"}
+document.querySelectorAll("#diff button").forEach(b=>b.onclick=()=>{document.querySelectorAll("#diff button").forEach(x=>x.classList.remove("on"));b.classList.add("on");gap=+b.dataset.g;if(ana)ready()});
+$("mute").onclick=()=>{pianoOff=!pianoOff;$("mute").textContent=pianoOff?"🔇 Piano: OFF":"🎹 Piano: ON"};
+$("yt").onclick=()=>{const q=$("q").value.trim();if(!q){$("q").focus();$("msg").textContent="Pehle gaane ka naam likho.";return}
+ if(hasA)Android.searchCovers(q);else open("https://www.youtube.com/results?search_query="+encodeURIComponent(q+" piano cover"))};
+$("imp").onclick=()=>{if(hasA)Android.pickAudio();else $("file").click()};
+$("file").onchange=async e=>{const f=e.target.files[0];if(f)load(await f.arrayBuffer(),f.name);e.target.value=""};
+window.onNativeAudio=async name=>{try{const r=await fetch("https://app.local/audio?"+Date.now());load(await r.arrayBuffer(),name)}catch(e){window.onNativeError()}};
+window.onNativeError=()=>{$("bar").style.display="none";showUI("Ye file nahi khul paayi. Mp3 ya m4a try karo.")};
+async function load(ab,name){
+ try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();
+  showUI("Gaana padh raha hoon...");$("bar").style.display="block";$("bar").firstChild.style.width="0";$("go").style.display="none";
+  buf=await ac.decodeAudioData(ab);
+  $("msg").textContent="Beat aur sur dhoondh raha hoon... (thoda time lag sakta hai)";
+  ana=await analyse(buf);$("bar").style.display="none";
+  songName=name.replace(/\.[^.]+$/,"");$("song").textContent="🎵 "+songName;$("song").style.display="block";ready();
+ }catch(err){window.onNativeError()}}
+$("go").onclick=()=>{if(hasA)Android.showAd();else startGame()};
+window.onAdResult=ok=>{if(ok)startGame();else $("msg").textContent="Gaana chalane ke liye ad poora dekhna padta hai. Dobara dabao."};
+async function startGame(){await ac.resume();tiles=pickTiles(ana,gap);score=combo=maxc=perf=good=miss=0;fb="";parts=[];
+ src=ac.createBufferSource();src.buffer=buf;const g=ac.createGain();g.gain.value=.8;src.connect(g).connect(ac.destination);
+ startAt=ac.currentTime+T;src.start(startAt);src.onended=()=>{if(state==="play")setTimeout(finish,600)};
+ state="play";$("ui").style.display="none";$("quit").style.display="block"}
+function stopSong(){try{src.onended=null;src.stop()}catch(e){}}
+function quit(){stopSong();showUI("Gaana band kiya. Dobara khelo ya doosra gaana chuno.")}
+$("quit").onclick=quit;
+window.onBack=()=>{if(state==="play"){quit();return true}return false};
+window.onHide=()=>{if(state==="play")quit()};
+function finish(){if(state!=="play")return;const tot=tiles.length||1,acc=Math.round((perf+good)/tot*100);
+ showUI("⭐ Score "+score+" · Accuracy "+acc+"% · Best combo "+maxc+" · Perfect "+perf+", Good "+good+", Miss "+miss)}
+
+function burst(x,y,c){for(let i=0;i<14;i++){const a=Math.random()*6.28,v=80+Math.random()*220;parts.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v-60,l:.55,c})}}
+function tap(x){if(state!=="play")return;const now=ac.currentTime-startAt,lane=Math.min(3,Math.max(0,Math.floor(x/(W/4))));
+ let b=null,bd=9;for(const t of tiles)if(t.lane===lane&&!t.done&&!t.miss){const d=Math.abs(t.t-now);if(d<bd){bd=d;b=t}}
+ if(b&&bd<=.25){b.done=true;b.ht=now;tone(b.f);const p=bd<.1;p?perf++:good++;combo++;maxc=Math.max(maxc,combo);score+=(p?100:60)+Math.min(combo,50);fb=p?"Perfect!":"Good";fbT=.5;flash[lane]=.3;burst(lane*W/4+W/8,hitY(),COL[lane])}
+ else{combo=0;flash[lane]=-.25;if(navigator.vibrate)navigator.vibrate(40)}}
+cv.addEventListener("pointerdown",e=>{e.preventDefault();tap(e.clientX)});
+
+function rr(x,y,w,h,r){cx.beginPath();if(cx.roundRect)cx.roundRect(x,y,w,h,r);else cx.rect(x,y,w,h)}
+let lastTs=performance.now();
+function loop(ts){const dt=Math.min(.05,(ts-lastTs)/1000);lastTs=ts;
+ const bg=cx.createLinearGradient(0,0,0,H);bg.addColorStop(0,"#1b1240");bg.addColorStop(1,"#0f1020");cx.fillStyle=bg;cx.fillRect(0,0,W,H);
+ for(let l=0;l<4;l++){cx.fillStyle=COL[l];cx.globalAlpha=.06;cx.fillRect(l*W/4,0,W/4,H);cx.globalAlpha=1}
+ cx.strokeStyle="rgba(255,255,255,.08)";cx.lineWidth=1;for(let i=1;i<4;i++){cx.beginPath();cx.moveTo(i*W/4,0);cx.lineTo(i*W/4,H);cx.stroke()}
+ if(state==="play"){const now=ac.currentTime-startAt,hy=hitY(),th=tH(),ps=pps();
+  for(const t of tiles)if(!t.done&&!t.miss&&now-t.t>.25){t.miss=true;miss++;combo=0;fb="Miss";fbT=.5}
+  for(let l=0;l<4;l++)if(flash[l]!==0){const a=Math.abs(flash[l]);cx.fillStyle=flash[l]>0?COL[l]:"#ff2d2d";cx.globalAlpha=Math.min(.5,a*1.4);cx.fillRect(l*W/4,0,W/4,H);cx.globalAlpha=1;flash[l]=flash[l]>0?Math.max(0,flash[l]-dt):Math.min(0,flash[l]+dt)}
+  cx.save();cx.shadowColor="#fff";cx.shadowBlur=14;cx.strokeStyle="rgba(255,255,255,.8)";cx.lineWidth=3;cx.beginPath();cx.moveTo(0,hy);cx.lineTo(W,hy);cx.stroke();cx.restore();
+  for(const t of tiles){const y=hy-(t.t-now)*ps-th/2;if(y>H||y<-th)continue;
+   const x=t.lane*W/4+5,w=W/4-10,c=COL[t.lane];
+   if(t.done){const k=(now-t.ht)/.18;if(k>=1)continue;cx.globalAlpha=1-k;cx.fillStyle="#fff";rr(x-k*6,y+3-k*6,w+k*12,th-6+k*12,16);cx.fill();cx.globalAlpha=1;continue}
+   cx.save();cx.globalAlpha=t.miss?.35:1;cx.shadowColor=t.miss?"#777":c;cx.shadowBlur=t.miss?0:20;
+   const g=cx.createLinearGradient(0,y,0,y+th);g.addColorStop(0,t.miss?"#777":c);g.addColorStop(1,t.miss?"#444":"#1a1030");
+   cx.fillStyle=g;rr(x,y+3,w,th-6,16);cx.fill();cx.shadowBlur=0;
+   cx.fillStyle="rgba(255,255,255,.28)";rr(x+8,y+10,w-16,8,4);cx.fill();cx.restore()}
+  for(let i=parts.length-1;i>=0;i--){const p=parts[i];p.l-=dt;if(p.l<=0){parts.splice(i,1);continue}p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=500*dt;cx.globalAlpha=p.l*1.8;cx.fillStyle=p.c;cx.beginPath();cx.arc(p.x,p.y,4,0,6.28);cx.fill();cx.globalAlpha=1}
+  $("score").textContent=score+(combo>2?"  ×"+combo:"");if(fbT>0){fbT-=dt;$("fb").textContent=fb;$("fb").style.color=fb==="Perfect!"?"#ffb02e":fb==="Miss"?"#ff6b6b":"#3ddc97"}else $("fb").textContent="";
+ }
+ requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+if(hasA){const p=Android.consumePending();if(p)onNativeAudio(p)}
+</script>
+</body>
+</html>
